@@ -125,6 +125,10 @@ def _build_context(
             name = col["name"]
             db_column = str(col.get("db_column") or name)
             aliases = _column_aliases(table_name, name, db_column)
+            extra = col.get("synonyms") or col.get("aliases") or []
+            if isinstance(extra, str):
+                extra = [extra]
+            aliases = tuple(sorted(set(aliases) | {_norm(a) for a in extra if isinstance(a, str) and a.strip()}, key=lambda a: (-len(a), a)))
             columns.append(
                 ColumnInfo(
                     table=table_name,

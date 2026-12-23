@@ -202,6 +202,56 @@ tables:
     type: bigint
   primary_id: id
   primary_date: creationdate
+- name: posthistory
+  db_table: posthistory
+  columns:
+  - name: id
+    db_column: id
+    type: bigint
+  - name: posthistorytypeid
+    db_column: posthistorytypeid
+    type: bigint
+  - name: postid
+    db_column: postid
+    type: bigint
+  - name: revisionguid
+    db_column: revisionguid
+    type: text
+  - name: creationdate
+    db_column: creationdate
+    type: timestamp with time zone
+  - name: userid
+    db_column: userid
+    type: bigint
+  - name: text
+    db_column: text
+    type: text
+  - name: comment
+    db_column: comment
+    type: text
+  - name: userdisplayname
+    db_column: userdisplayname
+    type: text
+  primary_id: id
+- name: postlinks
+  db_table: postlinks
+  columns:
+  - name: id
+    db_column: id
+    type: bigint
+  - name: creationdate
+    db_column: creationdate
+    type: timestamp with time zone
+  - name: postid
+    db_column: postid
+    type: bigint
+  - name: relatedpostid
+    db_column: relatedpostid
+    type: bigint
+  - name: linktypeid
+    db_column: linktypeid
+    type: bigint
+  primary_id: id
 links:
 - name: badges_to_users
   from_table: badges
@@ -219,7 +269,7 @@ links:
   - left: comments.userid
     op: '='
     right: users.id
-- name: posts_to_users
+- name: posts_to_users_via_lasteditoruserid
   from_table: posts
   to_table: users
   join_type: left
@@ -227,7 +277,7 @@ links:
   - left: posts.lasteditoruserid
     op: '='
     right: users.id
-- name: posts_to_users
+- name: posts_to_users_via_owneruserid
   from_table: posts
   to_table: users
   join_type: left
@@ -273,5 +323,37 @@ links:
   join_type: left
   'on':
   - left: tags.excerptpostid
+    op: '='
+    right: posts.id
+- name: posthistory_via_postid
+  from_table: posthistory
+  to_table: posts
+  join_type: left
+  'on':
+  - left: posthistory.postid
+    op: '='
+    right: posts.id
+- name: posthistory_via_userid
+  from_table: posthistory
+  to_table: users
+  join_type: left
+  'on':
+  - left: posthistory.userid
+    op: '='
+    right: users.id
+- name: postlinks_via_postid
+  from_table: postlinks
+  to_table: posts
+  join_type: left
+  'on':
+  - left: postlinks.postid
+    op: '='
+    right: posts.id
+- name: postlinks_via_relatedpostid
+  from_table: postlinks
+  to_table: posts
+  join_type: left
+  'on':
+  - left: postlinks.relatedpostid
     op: '='
     right: posts.id

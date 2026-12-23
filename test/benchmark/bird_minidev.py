@@ -8,6 +8,7 @@ locally; it does not download data.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import contextlib
 import io
 import json
@@ -82,7 +83,9 @@ def find_data_file(root: Path, explicit: str | None = None) -> Path:
 
 
 def load_examples(data_file: Path) -> list[BirdExample]:
-    raw = json.loads(data_file.read_text(encoding="utf-8"))
+    contents = data_file.read_text(encoding="utf-8")
+    raw = ([json.loads(line) for line in contents.splitlines() if line.strip()]
+           if data_file.suffix == ".jsonl" else json.loads(contents))
     if isinstance(raw, dict):
         # Some dataset wrappers expose a top-level split key.
         for key in ("mini_dev_pg", "mini_dev_postgresql", "data", "examples"):
@@ -252,6 +255,8 @@ def build_report(
         "wrong": counts["wrong"],
         "errors": counts["error"],
         "skipped": counts["skipped"],
+        "reference_errors": counts["reference_error"],
+        "accuracy_all": counts["correct"] / planned_total if planned_total else 0,
         "execution_accuracy": round(accuracy, 4),
         "results": results,
     }
@@ -259,7 +264,9 @@ def build_report(
 
 def write_report(path: Path, report: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+    temp = path.with_suffix(path.suffix + ".tmp")
+    temp.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+    temp.replace(path)
 
 
 def load_existing_results(path: Path) -> dict[tuple[str, int], dict[str, Any]]:
@@ -285,9 +292,12 @@ def run_example(
     sample_rows: int,
     quiet_agent: bool,
 ) -> dict[str, Any]:
+    try:
+        gold_rows = execute_sql(engine, example.sql)
+    except Exception as exc:
+        return {"id": example.idx, "db_id": example.db_id, "status": "reference_error",
+                "question": example.question, "error": str(exc)}
     started = time.perf_counter()
-
-    gold_rows = execute_sql(engine, example.sql)
     question = question_with_evidence(example, include_evidence=include_evidence)
     if quiet_agent:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -377,11 +387,31 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         return 0
 
+    if not examples:
+        raise ValueError("No BIRD examples selected")
+    from groundedql.llm_adapters import make_llm_client
+    make_llm_client(args.llm)  # Fail before writing 500 identical configuration errors.
+    db_url_for(examples[0].db_id, args)
     results = []
     engines: dict[str, Engine] = {}
     agents: dict[tuple[str, str, str], groundedql.QueryAgent] = {}
     out_path = Path(args.output)
-    existing_results = load_existing_results(out_path) if args.resume else {}
+    os.environ["GROUNDEDQL_DISABLE_MEMORY"] = "1"
+    digest = hashlib.sha256()
+    for file in [data_file, Path(__file__), *sorted(schema_dir.rglob("*.yaml")),
+                 *sorted((ROOT / "groundedql").rglob("*.py"))]:
+        digest.update(file.name.encode() + b"\0" + hashlib.sha256(file.read_bytes()).digest())
+    for setting in [args.llm, env_value("MISTRAL_MODEL"), args.ordered, args.no_evidence,
+                    args.db_url_template or env_value("BIRD_DB_URL_TEMPLATE"),
+                    args.db_url or env_value("BIRD_DB_URL"), args.db_id, args.offset, args.limit]:
+        digest.update(repr(setting).encode() + b"\0")
+    fingerprint = digest.hexdigest()
+    existing_results = {}
+    if args.resume and out_path.exists():
+        if json.loads(out_path.read_text()).get("fingerprint") != fingerprint:
+            raise ValueError("Incompatible checkpoint. Choose a fresh --output path.")
+        existing_results = {k:v for k,v in load_existing_results(out_path).items()
+                            if v.get("status") in ("correct", "wrong")}
     if existing_results:
         print(f"[bird] resume={len(existing_results)} existing results from {out_path}")
 
@@ -407,7 +437,9 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             db_url = db_url_for(example.db_id, args)
-            engine = engines.setdefault(db_url, create_engine(db_url))
+            if db_url not in engines:
+                engines[db_url] = create_engine(db_url)
+            engine = engines[db_url]
             agent_key = (db_url, str(schema_path), args.llm)
             if agent_key not in agents:
                 if args.quiet_agent:
@@ -454,7 +486,7 @@ def main(argv: list[str] | None = None) -> int:
                 planned_total=len(examples),
                 results=results,
             )
-            write_report(out_path, report)
+            write_report(out_path, dict(report, fingerprint=fingerprint))
             print(f"[bird] checkpoint wrote {out_path} ({len(results)}/{len(examples)})")
 
     report = build_report(
@@ -464,10 +496,10 @@ def main(argv: list[str] | None = None) -> int:
         planned_total=len(examples),
         results=results,
     )
-    write_report(out_path, report)
+    write_report(out_path, dict(report, fingerprint=fingerprint))
     print(f"[bird] accuracy={report['execution_accuracy']} correct={report['correct']} attempted={report['attempted']}")
     print(f"[bird] wrote {out_path}")
-    return 0 if report["wrong"] == 0 and report["errors"] == 0 else 1
+    return 0 if report["correct"] == len(examples) and examples else 1
 
 
 if __name__ == "__main__":

@@ -57,7 +57,7 @@ def build_value_index(
                 )
                 with engine.connect() as conn:
                     rows = conn.execute(sql, {"lim": max_distinct}).fetchall()
-                values = [str(r[0]).strip() for r in rows if r[0] and str(r[0]).strip()]
+                values = [str(r[0]).strip() for r in rows if r[0] is not None and str(r[0]).strip()]
                 explicitly_enabled = col_meta.get("value_index") is True
                 if values and (explicitly_enabled or len(values) < max_distinct):
                     table_index[col_logical] = values

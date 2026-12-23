@@ -225,6 +225,120 @@ tables:
     db_column: status
     type: text
   primary_id: statusid
+- name: constructorresults
+  db_table: constructorresults
+  columns:
+  - name: constructorresultsid
+    db_column: constructorresultsid
+    type: bigint
+  - name: raceid
+    db_column: raceid
+    type: bigint
+  - name: constructorid
+    db_column: constructorid
+    type: bigint
+  - name: points
+    db_column: points
+    type: real
+  - name: status
+    db_column: status
+    type: text
+  primary_id: constructorresultsid
+- name: constructorstandings
+  db_table: constructorstandings
+  columns:
+  - name: constructorstandingsid
+    db_column: constructorstandingsid
+    type: bigint
+  - name: raceid
+    db_column: raceid
+    type: bigint
+  - name: constructorid
+    db_column: constructorid
+    type: bigint
+  - name: points
+    db_column: points
+    type: real
+  - name: position
+    db_column: '"position"'
+    type: bigint
+  - name: positiontext
+    db_column: positiontext
+    type: text
+  - name: wins
+    db_column: wins
+    type: bigint
+  primary_id: constructorstandingsid
+- name: driverstandings
+  db_table: driverstandings
+  columns:
+  - name: driverstandingsid
+    db_column: driverstandingsid
+    type: bigint
+  - name: raceid
+    db_column: raceid
+    type: bigint
+  - name: driverid
+    db_column: driverid
+    type: bigint
+  - name: points
+    db_column: points
+    type: real
+  - name: position
+    db_column: '"position"'
+    type: bigint
+  - name: positiontext
+    db_column: positiontext
+    type: text
+  - name: wins
+    db_column: wins
+    type: bigint
+  primary_id: driverstandingsid
+- name: pitstops
+  db_table: pitstops
+  columns:
+  - name: raceid
+    db_column: raceid
+    type: bigint
+  - name: driverid
+    db_column: driverid
+    type: bigint
+  - name: stop
+    db_column: stop
+    type: bigint
+  - name: lap
+    db_column: lap
+    type: bigint
+  - name: time
+    db_column: '"time"'
+    type: text
+  - name: duration
+    db_column: duration
+    type: text
+  - name: milliseconds
+    db_column: milliseconds
+    type: bigint
+- name: laptimes
+  db_table: laptimes
+  columns:
+  - name: raceid
+    db_column: raceid
+    type: bigint
+  - name: driverid
+    db_column: driverid
+    type: bigint
+  - name: lap
+    db_column: lap
+    type: bigint
+  - name: position
+    db_column: '"position"'
+    type: bigint
+  - name: time
+    db_column: '"time"'
+    type: text
+  - name: milliseconds
+    db_column: milliseconds
+    type: bigint
 links:
 - name: qualifying_to_constructors
   from_table: qualifying
@@ -298,3 +412,83 @@ links:
   - left: results.statusid
     op: '='
     right: status.statusid
+- name: constructorresults_via_raceid
+  from_table: constructorresults
+  to_table: races
+  join_type: left
+  'on':
+  - left: constructorresults.raceid
+    op: '='
+    right: races.raceid
+- name: constructorresults_via_constructorid
+  from_table: constructorresults
+  to_table: constructors
+  join_type: left
+  'on':
+  - left: constructorresults.constructorid
+    op: '='
+    right: constructors.constructorid
+- name: constructorstandings_via_raceid
+  from_table: constructorstandings
+  to_table: races
+  join_type: left
+  'on':
+  - left: constructorstandings.raceid
+    op: '='
+    right: races.raceid
+- name: constructorstandings_via_constructorid
+  from_table: constructorstandings
+  to_table: constructors
+  join_type: left
+  'on':
+  - left: constructorstandings.constructorid
+    op: '='
+    right: constructors.constructorid
+- name: driverstandings_via_raceid
+  from_table: driverstandings
+  to_table: races
+  join_type: left
+  'on':
+  - left: driverstandings.raceid
+    op: '='
+    right: races.raceid
+- name: driverstandings_via_driverid
+  from_table: driverstandings
+  to_table: drivers
+  join_type: left
+  'on':
+  - left: driverstandings.driverid
+    op: '='
+    right: drivers.driverid
+- name: pitstops_via_raceid
+  from_table: pitstops
+  to_table: races
+  join_type: left
+  'on':
+  - left: pitstops.raceid
+    op: '='
+    right: races.raceid
+- name: pitstops_via_driverid
+  from_table: pitstops
+  to_table: drivers
+  join_type: left
+  'on':
+  - left: pitstops.driverid
+    op: '='
+    right: drivers.driverid
+- name: laptimes_via_raceid
+  from_table: laptimes
+  to_table: races
+  join_type: left
+  'on':
+  - left: laptimes.raceid
+    op: '='
+    right: races.raceid
+- name: laptimes_via_driverid
+  from_table: laptimes
+  to_table: drivers
+  join_type: left
+  'on':
+  - left: laptimes.driverid
+    op: '='
+    right: drivers.driverid

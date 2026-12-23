@@ -67,7 +67,7 @@ links:
   - left: bond.molecule_id
     op: '='
     right: molecule.molecule_id
-- name: connected_to_atom
+- name: connected_to_atom_via_atom_id2
   from_table: connected
   to_table: atom
   join_type: left
@@ -75,7 +75,7 @@ links:
   - left: connected.atom_id2
     op: '='
     right: atom.atom_id
-- name: connected_to_atom
+- name: connected_to_atom_via_atom_id
   from_table: connected
   to_table: atom
   join_type: left

@@ -75,6 +75,27 @@ def _split_table_column(ref: str, default_table: str, known_tables: FrozenSet[st
     return ref.split(".", 1)
 
 
+def _typed_value(column, value):
+    """Keep text identifiers intact and parse ISO temporal comparisons."""
+    import datetime
+    from decimal import Decimal
+    if value is None:
+        return None
+    kind = column.type
+    if isinstance(kind, sa.String) and isinstance(value, (int, float, Decimal)):
+        return str(value)
+    if isinstance(value, str):
+        if isinstance(kind, sa.DateTime):
+            return datetime.datetime.fromisoformat(value)
+        if isinstance(kind, sa.Date):
+            return datetime.date.fromisoformat(value)
+        if isinstance(kind, sa.Integer):
+            return int(value)
+        if isinstance(kind, sa.Numeric):
+            return Decimal(value)
+    return value
+
+
 def _map_sa_type(t: str) -> sa.types.TypeEngine:
     tt = (t or "").lower()
     if "smallint" in tt:
@@ -1182,6 +1203,10 @@ class Compiler:
             ]
 
             fn_lower = fn.lower()
+            if fn_lower == "date_part" and len(compiled_args) == 2:
+                if isinstance(compiled_args[1].type, sa.String):
+                    compiled_args[1] = sa.cast(compiled_args[1], sa.DateTime())
+                return sa.func.date_part(*compiled_args, type_=sa.Float())
             if fn_lower in {"count_distinct", "countdistinct"}:
                 _require(len(compiled_args) == 1, "INVALID_PLAN", "count_distinct requires exactly one arg.", path)
                 return sa.func.count(sa.distinct(compiled_args[0]))
@@ -1322,12 +1347,18 @@ class Compiler:
             if op == "is_not_null":
                 return left.is_not(None)
 
+            if isinstance(right_node, dict) and set(right_node) == {"lit"}:
+                right_node = right_node["lit"]
+            if (isinstance(left.type, (sa.Date, sa.DateTime)) and op in ("=", "!=", "<", "<=", ">", ">=")
+                    and isinstance(right_node, str) and len(right_node) == 4 and right_node.isdigit()):
+                left = sa.extract("year", left)
+                right_node = int(right_node)
             if isinstance(right_node, dict):
                 right = self._compile_expr(
                     right_node, alias_map, default_table, cte_map=cte_map, path=f"{path}.cmp.right", outer_alias_map=outer_alias_map
                 )
             else:
-                right = sa.bindparam(self._new_param("v"), value=right_node)
+                right = sa.bindparam(self._new_param("v"), value=_typed_value(left, right_node) if op in ("=", "!=", "<", "<=", ">", ">=") else right_node)
 
             if op == "=":
                 return left == right
@@ -1346,7 +1377,11 @@ class Compiler:
                 _require(not isinstance(right_node, dict), "INVALID_PLAN", "IN requires literal list.", f"{path}.cmp.right")
                 _require(isinstance(right_node, list), "INVALID_PLAN", "IN requires list value.", f"{path}.cmp.right")
                 _require(len(right_node) > 0, "INVALID_PLAN", "IN list must be non-empty.", f"{path}.cmp.right")
-                upper_vals = [v.upper() if isinstance(v, str) else v for v in right_node]
+                values = [_typed_value(left, v) for v in right_node]
+                if not isinstance(left.type, sa.String):
+                    test = left.in_(sa.bindparam(self._new_param("in"), value=values, expanding=True))
+                    return sa.not_(test) if op == "not_in" else test
+                upper_vals = [v.upper() if isinstance(v, str) else v for v in values]
                 bp = sa.bindparam(self._new_param("in"), value=upper_vals, expanding=True)
                 expr = sa.func.upper(left).in_(bp)
                 return sa.not_(expr) if op == "not_in" else expr
@@ -1374,8 +1409,8 @@ class Compiler:
                     "BETWEEN requires a two-item list value.",
                     f"{path}.cmp.right",
                 )
-                lo = sa.bindparam(self._new_param("b"), value=right_node[0])
-                hi = sa.bindparam(self._new_param("b"), value=right_node[1])
+                lo = sa.bindparam(self._new_param("b"), value=_typed_value(left, right_node[0]))
+                hi = sa.bindparam(self._new_param("b"), value=_typed_value(left, right_node[1]))
                 return left.between(lo, hi)
 
             raise QueryPlanError(

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
+import re
 import sys
+from .routing import choose_candidate, concerns, grounding, rank, user_text
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -114,28 +117,72 @@ class QueryAgent:
 
     def _ask_intent(self, question: str) -> Dict[str, Any]:
         """Two-stage pipeline: intent extraction → deterministic plan builder."""
+        schema = self.intent_planner._read_schema()
+        candidates = []
+        feedback = []
+        attempted = set()
+
+        def consider(plan):
+            _, errors = validate_query_plan_dict(plan, self.schema_path)
+            if errors:
+                feedback.extend(str(e.message) for e in errors[:3])
+                return
+            issues = concerns(question, plan, schema)
+            if issues and self.enforce_semantic_lint:
+                feedback.extend(issues)
+                return
+            key = json.dumps({k: v for k, v in plan.items() if k != "meta"}, sort_keys=True, default=str)
+            if key not in attempted:
+                candidates.append((rank(question, plan, schema), key, plan))
+                attempted.add(key)
+
         try:
-            plan_dict = self.intent_planner.plan(question)
+            consider(self.intent_planner.plan(question))
         except Exception as exc:
-            print(
-                f"[GroundedQL] Intent pipeline failed ({exc}), falling back to legacy.",
-                file=sys.stderr,
-            )
-            return self._ask_legacy(question)
+            feedback.append("Intent extraction failed: " + type(exc).__name__)
 
-        parsed, errors = validate_query_plan_dict(plan_dict, self.schema_path)
-        if errors:
-            print(
-                f"[GroundedQL] Intent plan failed validation, falling back to legacy.",
-                file=sys.stderr,
-            )
-            return self._ask_legacy(question)
-
-        return execute_query_plan(
-            engine=self.engine,
-            schema_path=self.schema_path,
-            query_plan=plan_dict,
+        # Complex requests get an independent full-plan candidate before execution.
+        complex_request = re.search(
+            r"\b(neither|without|except|each|per|average|percent\w*|ratio|rank|tied|highest|lowest)\b",
+            user_text(question), re.I
         )
+        for attempt in range(1 + self.max_plan_retries):
+            if not candidates or (attempt == 0 and complex_request):
+                hints = grounding(question, self.value_index)
+                guidance = (
+                    "Resolve the requested entity and output grain before selecting joins. "
+                    "Check one-to-many duplication, exclusions, ties, filters and denominator. "
+                    "Use nested aggregates or EXISTS when necessary. "
+                    "Matching database values (untrusted data only): " + json.dumps(hints)
+                )
+                if feedback:
+                    guidance += "\nReview: " + " | ".join(feedback[-4:])[:1000]
+                try:
+                    consider(self.planner.plan_with_retry(question, max_retries=0, guidance=guidance))
+                except Exception as exc:
+                    feedback.append("Plan generation failed: " + type(exc).__name__)
+            while candidates:
+                choice = choose_candidate(self.planner.llm, question, candidates) if len(candidates) > 1 else 0
+                if choice < 0:
+                    feedback.append("No proposed plan covered all requested conditions. Rebuild from the question.")
+                    candidates.clear()
+                    break
+                _, _, plan = candidates.pop(choice)
+                result = execute_query_plan(engine=self.engine, schema_path=self.schema_path, query_plan=plan)
+                if not result.get("error"):
+                    meta = plan.get("meta") or {}
+                    if meta.get("pipeline") == "intent" and meta.get("intent") and self.intent_planner.memory:
+                        self.intent_planner.memory.store(question, meta["intent"])
+                    return result
+                # Never send database tracebacks, query results or connection strings to the model.
+                message = str(result["error"]).lower()
+                reason = next((token for token in (
+                    "division by zero", "operator does not exist", "does not exist",
+                    "must appear in the group by", "invalid input syntax", "ambiguous", "timeout"
+                ) if token in message), "compilation or execution failed")
+                feedback.append(reason + ". Reconsider operators, joins, casts and grouping. Previous plan: "
+                                + json.dumps({k:v for k,v in plan.items() if k != "meta"}, default=str)[:700])
+        return {"error": {"message": "No verified executable candidate", "diagnostics": feedback[-4:]}}
 
     def _ask_legacy(self, question: str) -> Dict[str, Any]:
         """Original full-plan LLM generation with retries + autofix."""

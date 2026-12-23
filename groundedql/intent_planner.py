@@ -1335,8 +1335,11 @@ class IntentPlanner:
         retry_count = 0
         feedback = None
 
-        evidence_plan = build_evidence_plan(question, schema, value_index=self.value_index)
-        if evidence_plan is not None:
+        from .routing import fast_path, user_text
+        evidence_plan = None
+        if re.match(r"^(?:how many|count|number of) ", user_text(question), re.I):
+            evidence_plan = build_evidence_plan(question, schema, value_index=self.value_index)
+        if fast_path(question, evidence_plan, schema):
             print(f"[DSL] Built plan from evidence: {evidence_plan}", file=sys.stderr)
             return evidence_plan
 
@@ -1375,6 +1378,8 @@ class IntentPlanner:
                 raise
 
             # Step 3: Deterministic normalization
+            from .intent_grounding import ground_references
+            intent = ground_references(intent, schema, self.value_index)
             intent = normalize_intent(
                 intent,
                 schema,
@@ -1400,6 +1405,16 @@ class IntentPlanner:
         # Step 5: Build plan deterministically
         plan = build_plan_from_intent(intent, schema, value_index=self.value_index)
 
+        # A detail projection must preserve repeated values across distinct records.
+        if (intent.get("aggregation") == "list" and intent.get("output_columns")
+                and not intent.get("group_by") and plan.get("dimensions")
+                and not plan.get("metrics") and not plan.get("rollup")):
+            from .compiler import Compiler
+            plan = Compiler(schema)._legacy_to_select_plan(plan)
+            plan["group_by"] = []
+            plan["distinct"] = bool(re.search(r"\b(distinct|unique|deduplicated)\b", user_text(question), re.I))
+            plan["version"] = "1.0"
+
         plan["meta"] = {
             "pipeline": "intent",
             "intent": intent,
@@ -1410,8 +1425,7 @@ class IntentPlanner:
         }
 
         # Step 6: Store successful example in memory
-        if self.memory:
-            self.memory.store(question, intent)
+        # QueryAgent decides whether the final candidate can be executed.
 
         print(f"[DSL] Built plan from intent: {plan}", file=sys.stderr)
         return plan

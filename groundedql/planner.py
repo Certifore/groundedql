@@ -172,7 +172,7 @@ class QueryPlanPlanner:
         """
         return self.plan_with_retry(question, max_retries=0)
 
-    def plan_with_retry(self, question: str, max_retries: int = 1) -> Dict[str, Any]:
+    def plan_with_retry(self, question: str, max_retries: int = 1, *, guidance: str = "") -> Dict[str, Any]:
         schema_text = self._read_text(self.schema_path)
         spec_text = yaml.dump(self.spec)
         schema = self._read_schema()
@@ -183,6 +183,8 @@ class QueryPlanPlanner:
             spec_text=spec_text,
         )
 
+        if guidance:
+            base_messages = base_messages + [{"role": "user", "content": guidance}]
         all_auto_fixes: list[str] = []
         retry_count = 0
 

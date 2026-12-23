@@ -66,7 +66,12 @@ def shortest_join_path(
     while queue:
         current, path = queue.popleft()
 
-        for edge in graph.get(current, []):
+        for edge in sorted(graph.get(current, []), key=lambda e: (
+            e["link"].get("cardinality") in (
+                {"one_to_many", "many_to_many"} if current == e["link"]["from_table"]
+                else {"many_to_one", "many_to_many"}
+            ), e["link"]["name"]
+        )):
             neighbor = edge["to"]
             link = edge["link"]
             new_path = path + [link]
@@ -190,7 +195,7 @@ def _inject_joins_on_node(plan: Dict[str, Any], schema: Dict[str, Any]) -> None:
     graph = build_link_graph(schema)
     injected_joins: List[Dict[str, str]] = []
 
-    for target in tables_to_join:
+    for target in sorted(tables_to_join):
         path = shortest_join_path(graph, primary_dataset, target)
         if path is None:
             continue

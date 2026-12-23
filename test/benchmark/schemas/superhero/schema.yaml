@@ -177,7 +177,7 @@ links:
   - left: superhero.alignment_id
     op: '='
     right: alignment.id
-- name: superhero_to_colour
+- name: superhero_to_colour_via_eye_colour_id
   from_table: superhero
   to_table: colour
   join_type: left
@@ -193,7 +193,7 @@ links:
   - left: superhero.gender_id
     op: '='
     right: gender.id
-- name: superhero_to_colour
+- name: superhero_to_colour_via_hair_colour_id
   from_table: superhero
   to_table: colour
   join_type: left
@@ -217,7 +217,7 @@ links:
   - left: superhero.race_id
     op: '='
     right: race.id
-- name: superhero_to_colour
+- name: superhero_to_colour_via_skin_colour_id
   from_table: superhero
   to_table: colour
   join_type: left
